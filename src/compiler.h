@@ -26,6 +26,7 @@ enum TokenKind
     TOKEN_RPAREN = ')',
     TOKEN_LBRACE = '{',
     TOKEN_RBRACE = '}',
+    TOKEN_COMMA = ',',
     TOKEN_SEMICOLON = ';',
 };
 
@@ -46,15 +47,17 @@ struct Variable
     int offset;
     int type;
     bool reference;
+    int count; // 数组元素个数，非数组为 0
 };
 
-// 只保留当前表达式。赋值必须先算右侧，才能确定左侧解引用的地址。
+// 只保留当前表达式或初始化列表。
 struct Expr
 {
     Token op;
     Expr *left;
     Expr *right;
     Variable *variable;
+    Expr *next; // 同一初始化列表中的下一项
 };
 
 // 词法分析

@@ -11,9 +11,9 @@ internal bool is_integer(int type)
 }
 
 // int 占 4 字节，指针占 8 字节。步长取决于所指对象，与局部变量栈槽大小无关。
-internal int element_size(int pointer_type)
+internal int type_size(int type)
 {
-    return pointer_type == 1 ? 4 : 8;
+    return type == TYPE_INT ? 4 : 8;
 }
 
 internal void check_conversion(int dest, int src, const Expr *expr)
@@ -36,7 +36,7 @@ internal int emit_binary(Token op, int left, int right)
     if (left > 0 || right > 0) {
         if (op.kind == TOKEN_MINUS && left == right) {
             puts("    sub rax, rcx");
-            puts(element_size(left) == 4 ? "    sar rax, 2" : "    sar rax, 3");
+            puts(type_size(left - 1) == 4 ? "    sar rax, 2" : "    sar rax, 3");
             return TYPE_DIFF;
         }
         if (op.kind == TOKEN_PLUS && right > 0 && is_integer(left)) {
@@ -54,7 +54,7 @@ internal int emit_binary(Token op, int left, int right)
         if (op.kind == TOKEN_MINUS) {
             puts("    neg rcx");
         }
-        printf("    lea rax, [rax + rcx * %d]\n", element_size(left));
+        printf("    lea rax, [rax + rcx * %d]\n", type_size(left - 1));
         return left;
     }
 
@@ -98,6 +98,9 @@ internal int emit_address(const Expr *expr, const char *message = "expected an l
 {
     const Variable *var = expr->variable;
     if (var != nullptr) {
+        if (var->count != 0) {
+            error("cannot use the whole array as a scalar lvalue", expr->op.start);
+        }
         printf(var->reference ? "    mov rax, QWORD PTR [rbp - %d]\n" : "    lea rax, [rbp - %d]\n", var->offset);
         return var->type;
     }
@@ -125,13 +128,18 @@ internal void load_indirect(int type)
     puts(type == TYPE_INT ? "    mov eax, DWORD PTR [rax]" : "    mov rax, QWORD PTR [rax]");
 }
 
+internal void store_local(int type, int offset)
+{
+    printf(type == TYPE_INT ? "    mov DWORD PTR [rbp - %d], eax\n" : "    mov QWORD PTR [rbp - %d], rax\n", offset);
+}
+
 internal int emit_assignment(const Expr *expr)
 {
     const int src = emit_value(expr->right);
     const Variable *var = expr->left->variable;
-    if (expr->op.kind == TOKEN_ASSIGN && var != nullptr && !var->reference) {
+    if (expr->op.kind == TOKEN_ASSIGN && var != nullptr && !var->reference && var->count == 0) {
         check_conversion(var->type, src, expr->right);
-        printf(var->type == TYPE_INT ? "    mov DWORD PTR [rbp - %d], eax\n" : "    mov QWORD PTR [rbp - %d], rax\n", var->offset);
+        store_local(var->type, var->offset);
         return var->type;
     }
 
@@ -159,6 +167,11 @@ int emit_value(const Expr *expr)
 {
     const Token op = expr->op;
     const Variable *var = expr->variable;
+    if (var != nullptr && var->count != 0) {
+        // 数组用作值时转换为指向首元素的指针。
+        printf("    lea rax, [rbp - %d]\n", var->offset);
+        return var->type + 1;
+    }
     if (var != nullptr && !var->reference) {
         printf(var->type == TYPE_INT ? "    mov eax, DWORD PTR [rbp - %d]\n" : "    mov rax, QWORD PTR [rbp - %d]\n", var->offset);
         return var->type;
@@ -186,7 +199,7 @@ int emit_value(const Expr *expr)
         if (postfix) {
             load_indirect(type);
         }
-        const int step = type == TYPE_INT ? 1 : element_size(type);
+        const int step = type == TYPE_INT ? 1 : type_size(type - 1);
         printf("    %s %s PTR [rdx], %d\n", op.kind == TOKEN_INCREMENT ? "add" : "sub", type == TYPE_INT ? "DWORD" : "QWORD", step);
         if (!postfix) {
             load_indirect(type);
@@ -217,6 +230,31 @@ void emit_begin()
 
 void emit_local(Variable *var, const Expr *init)
 {
+    const int width = type_size(var->type);
+    const i64 bytes = var->count == 0 ? STACK_SLOT_SIZE : (i64)var->count * width;
+    const i64 slots = (bytes + STACK_SLOT_SIZE - 1) / STACK_SLOT_SIZE;
+    if (slots * STACK_SLOT_SIZE > INT32_MAX - stack_size) {
+        error("local stack frame too large");
+    }
+    stack_size += (int)slots * STACK_SLOT_SIZE;
+    var->offset = stack_size;
+
+    if (var->count != 0) {
+        // 逐槽压零，既补齐未列出的元素，也避免大数组跨过栈保护页。
+        printf("    mov ecx, %d\n", (int)slots);
+        puts("1:\n    push 0\n    dec ecx\n    jnz 1b");
+        int offset = var->offset;
+        for (const Expr *item = init; item != nullptr; item = item->next) {
+            const int src = emit_value(item);
+            if (var->type == TYPE_INT && src == TYPE_DIFF) {
+                error("narrowing array initializer", item->op.start);
+            }
+            check_conversion(var->type, src, item);
+            store_local(var->type, offset);
+            offset -= width;
+        }
+        return;
+    }
     if (var->reference) {
         if (emit_address(init, "reference requires an lvalue") != var->type) {
             error("incompatible reference type", init->op.start);
@@ -225,8 +263,6 @@ void emit_local(Variable *var, const Expr *init)
         check_conversion(var->type, emit_value(init), init);
     }
     puts("    push rax");
-    stack_size += STACK_SLOT_SIZE;
-    var->offset = stack_size;
 }
 
 void emit_return(const Expr *result)

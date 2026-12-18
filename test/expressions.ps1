@@ -80,6 +80,26 @@ $bodies += @(
     'int a=5; int *p=&a; int b=0; *p=b=9; return a+b;'
     'int a=3; int *p=&a; int **q=&p; int *&r=q[0]; r[0]=13; return a;'
     'int a=42; int *p=&a; int *q=p+1; return ((q-p)+2147483647)/2;'
+
+    # 数组长度、初始化顺序、补零和相邻栈槽。
+    'int a[3]; a[0]=6; a[2]=7; return a[0]*a[2];'
+    'int a[4]={6,7}; return a[0]*a[1]+a[2]+a[3];'
+    'int a[3]{}; return a[0]+a[1]+a[2];'
+    'int a[]={10,20,12,}; return a[0]+a[1]+a[2];'
+    'int a[]{42}; return *a;'
+    'int i=1; int a[3]={i++,i++,i++}; return a[0]*100+a[1]*10+a[2]+i;'
+    'int x=5; int a[3]={x,-2,x*3}; int b[2]={a[1],a[2]}; int y=1; b[1]++; return x+a[0]+b[0]+b[1]+y;'
+    'int a[4097]={1}; a[4096]=41; return a[0]+a[2048]+a[4096];'
+
+    # 数组退化、元素引用、指针数组和下标表达式的求值次数。
+    'int a[3]={6,7}; int *p=a; int &r=a[2]; r=p[0]*p[1]; return *(a+2);'
+    'int a[]={4,6,7}; int *p=a+3; return p[-1]*p[-2]+(p-a);'
+    'int a[]={3,5,7}; int *p=&a[1]; *p++ += 4; return *p + a[1];'
+    'int a[]={1,2}; int i=0; a[i++]+=5; return i*10+a[0];'
+    'int a[]={1,2}; int i=0; a[i]=(i=1); return a[0]*10+a[1];'
+    'int a[]={6,7}; int *p[]={a,&a[1]}; int **q=p; return **q * *q[1];'
+    'int x=42; int *a[3]={nullptr,0}; int *&r=a[2]; r=&x; return *a[2];'
+    'int a[]={2,3}; int b[]={4,5}; int *p[2]={a,b}; p[1][0]+=p[0][1]; return b[0];'
 )
 # 加法和指针差的步长错误可能相互抵消，分别检查两种指针的寻址指令。
 $strides = [ordered]@{
@@ -157,6 +177,26 @@ $invalid = @{
     'int main(){int a=1; int *p=&a; (p+1)++; return 0;}' = 'expected an lvalue'
     'int main(){int a=1; int *p=&a; return *p/(&a);}' = 'invalid pointer arithmetic'
     'int main(){int a=1; int *p=&a; int &r=p; return r;}' = 'incompatible reference type'
+    'int main(){int a[0]={}; return 0;}' = 'expected a positive array bound'
+    'int main(){int a[-1]; return 0;}' = 'expected a positive array bound'
+    'int main(){int n=2; int a[n]; return 0;}' = 'expected a positive array bound'
+    'int main(){int a[]={}; return 0;}' = 'cannot infer array bound'
+    'int main(){int a[]; return 0;}' = "expected '{'"
+    'int main(){int a[1]={1,2}; return 0;}' = 'too many array initializers'
+    'int main(){int a[2]={1 2}; return 0;}' = "expected '}'"
+    'int main(){int a[2]=1; return 0;}' = "expected '{'"
+    'int main(){int a[1]={a[0]}; return 0;}' = 'variable used in its own initializer'
+    'int main(){int a[1]={nullptr}; return 0;}' = 'incompatible types'
+    'int main(){int *a[]={1}; return 0;}' = 'incompatible types'
+    'int main(){int x=0; int &a[1]={x}; return 0;}' = 'array of references'
+    'int main(){int a[2]; a=1; return 0;}' = 'cannot use the whole array'
+    'int main(){int a[2]; a++; return 0;}' = 'cannot use the whole array'
+    'int main(){int a[2]; a+=1; return 0;}' = 'cannot use the whole array'
+    'int main(){int a[2]; int *p=&a; return 0;}' = 'cannot use the whole array'
+    'int main(){int a[2]; int *&r=a; return 0;}' = 'cannot use the whole array'
+    'int main(){int a[2]; int b[]={a+1-a}; return 0;}' = 'narrowing array initializer'
+    'int main(){int *a[2147483647]; return 0;}' = 'local stack frame too large'
+    'int main(){int a[536870910]; int b=0; return 0;}' = 'local stack frame too large'
 }
 
 $output = .\koacc.exe missing.cc 2>&1

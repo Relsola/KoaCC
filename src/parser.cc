@@ -11,16 +11,18 @@ internal Expr *node(Token op, Expr *left, Expr *right)
     if (expr == nullptr) {
         error("out of memory");
     }
-    *expr = { op, left, right, nullptr };
+    *expr = { op, left, right, nullptr, nullptr };
     return expr;
 }
 
 internal void release(Expr *expr)
 {
-    if (expr != nullptr) {
+    while (expr != nullptr) {
+        Expr *next_expr = expr->next;
         release(expr->left);
         release(expr->right);
         free(expr);
+        expr = next_expr;
     }
 }
 
@@ -100,6 +102,53 @@ internal Expr *expression(int min_precedence = PREC_ASSIGN)
     }
 }
 
+// 省略长度时，读完列表才能确定数组占用的栈空间。
+internal Expr *array_initializer(Variable *var)
+{
+    if (var->reference) {
+        error("array of references is not allowed");
+    }
+    next();
+    if (token.kind != TOKEN_RBRACKET) {
+        if (token.kind != TOKEN_INTEGER || token.value == 0) {
+            error("expected a positive array bound");
+        }
+        var->count = token.value;
+        next();
+    }
+    expect(TOKEN_RBRACKET);
+    if (token.kind == TOKEN_SEMICOLON && var->count > 0) {
+        return nullptr;
+    }
+    if (token.kind == TOKEN_ASSIGN) {
+        next();
+    }
+    expect(TOKEN_LBRACE);
+    Expr *head = nullptr;
+    Expr **tail = &head;
+    int count = 0;
+    while (token.kind != TOKEN_RBRACE) {
+        if (var->count != 0 && count == var->count) {
+            error("too many array initializers");
+        }
+        *tail = expression();
+        tail = &(*tail)->next;
+        ++count;
+        if (token.kind != TOKEN_COMMA) {
+            break;
+        }
+        next();
+    }
+    if (var->count == 0) {
+        if (count == 0) {
+            error("cannot infer array bound from an empty list");
+        }
+        var->count = count;
+    }
+    expect(TOKEN_RBRACE);
+    return head;
+}
+
 internal void declaration()
 {
     next();
@@ -116,13 +165,16 @@ internal void declaration()
     if (var->offset != 0) {
         error("redefinition of variable");
     }
-    var->offset = VARIABLE_INITIALIZING;
+    *var = { VARIABLE_INITIALIZING, type, reference, 0 };
     next();
-    expect(TOKEN_ASSIGN);
-    Expr *init = expression();
+    Expr *init;
+    if (token.kind == TOKEN_LBRACKET) {
+        init = array_initializer(var);
+    } else {
+        expect(TOKEN_ASSIGN);
+        init = expression();
+    }
     expect(TOKEN_SEMICOLON);
-    var->type = type;
-    var->reference = reference;
     emit_local(var, init);
     release(init);
 }

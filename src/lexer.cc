@@ -88,7 +88,7 @@ void next()
             ++cursor;
         } else if (op == '&' && *cursor == '&') {
             error("unsupported operator");
-        } else if (strchr("+-*/=(){};&[]", (int)op) == nullptr) {
+        } else if (strchr("+-*/=(){};&[],", (int)op) == nullptr) {
             error("unexpected character");
         } else {
             token.kind = (TokenKind)op;
