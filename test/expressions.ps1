@@ -48,6 +48,17 @@ $bodies += @(
     'int a=0; int b=1; b=(a=-7)/3; return b-a;'
     'int a=0; a=1; int b=a+2; a=b; return a;'
 
+    # 无初始化器、表达式和带等号的列表。
+    'int a; int *p; p=&a; *p=42; return a;'
+    'int a={}; int b={42,}; return a+b;'
+    'int a=7; int b={a*6}; return b;'
+    'int a=7; int *p={&a}; int &r={*p}; r+=35; return a;'
+    'int a=42; int *p={}; int *&r={p}; r=&a; return *p;'
+    'int a=42; int *p={nullptr}; int **q={&p}; *q=&a; return **q;'
+    'int a[3]; int b=0; a[2]=42; int &r={a[2]}; return r+b;'
+    'int a[4097]; a[0]=2; a[4096]=40; return a[0]+a[4096];'
+    'int a[2]; int n=&a[1]-a; return n;'
+
     # 地址、间接读写和引用别名。
     'int a=5; int *p=&a; *p=*p+7; return a;'
     'int a=6; int *p=&a; int **q=&p; **q=**q*7; return *p;'
@@ -84,9 +95,9 @@ $bodies += @(
     # 数组长度、初始化顺序、补零和相邻栈槽。
     'int a[3]; a[0]=6; a[2]=7; return a[0]*a[2];'
     'int a[4]={6,7}; return a[0]*a[1]+a[2]+a[3];'
-    'int a[3]{}; return a[0]+a[1]+a[2];'
+    'int a[3]={}; return a[0]+a[1]+a[2];'
     'int a[]={10,20,12,}; return a[0]+a[1]+a[2];'
-    'int a[]{42}; return *a;'
+    'int a[]={42}; return *a;'
     'int i=1; int a[3]={i++,i++,i++}; return a[0]*100+a[1]*10+a[2]+i;'
     'int x=5; int a[3]={x,-2,x*3}; int b[2]={a[1],a[2]}; int y=1; b[1]++; return x+a[0]+b[0]+b[1]+y;'
     'int a[4097]={1}; a[4096]=41; return a[0]+a[2048]+a[4096];'
@@ -141,7 +152,16 @@ $invalid = @{
     'int main(){int ab=1; return ab;}'         = 'expected a variable name'
     'int main(){int Z=1; return Z;}'           = 'expected a variable name'
     'int main(){int a=1; return aa;}'          = 'expected a variable name'
-    'int main(){int a; return 0;}'             = "expected '='"
+    'int main(){int a(42); return 0;}'         = "expected '='"
+    'int main(){int a{}; return 0;}'           = "expected '='"
+    'int main(){int a{42}; return 0;}'         = "expected '='"
+    'int main(){int *p{nullptr}; return 0;}'   = "expected '='"
+    'int main(){int a[3]{}; return 0;}'        = "expected '='"
+    'int main(){int a[]{42}; return 0;}'       = "expected '='"
+    'int main(){int a={1,2}; return 0;}'       = 'too many initializers'
+    'int main(){int *p={1}; return 0;}'        = 'incompatible types'
+    'int main(){int a={nullptr}; return 0;}'   = 'incompatible types'
+    'int main(){int a[2]; int n={a+1-a}; return 0;}' = 'narrowing list initializer'
     'int main(){int a=; return 0;}'            = 'expected an integer'
     'int main(){int a=1 return a;}'            = "expected ';'"
     'int main(){x=2; return 0;}'               = 'undeclared variable'
@@ -163,7 +183,10 @@ $invalid = @{
     'int main(){int a=0; int &r=1; return r;}' = 'reference requires an lvalue'
     'int main(){int a=0; int &r=a+1; return r;}' = 'reference requires an lvalue'
     'int main(){int a=0; int *&r=a; return 0;}' = 'incompatible reference type'
-    'int main(){int &r; return 0;}'             = "expected '='"
+    'int main(){int &r; return 0;}'             = 'reference requires an initializer'
+    'int main(){int &r={}; return 0;}'          = 'reference requires an initializer'
+    'int main(){int &r={1}; return 0;}'         = 'reference requires an lvalue'
+    'int main(){int a=1; int &r{a}; return 0;}' = "expected '='"
     'int main(){int a=1; return *a;}'           = 'dereference requires a pointer'
     'int main(){int *p=&1; return 0;}'          = 'expected an lvalue'
     'int main(){int a=0; int *p=&a; return p+p;}' = 'invalid pointer arithmetic'
@@ -181,7 +204,7 @@ $invalid = @{
     'int main(){int a[-1]; return 0;}' = 'expected a positive array bound'
     'int main(){int n=2; int a[n]; return 0;}' = 'expected a positive array bound'
     'int main(){int a[]={}; return 0;}' = 'cannot infer array bound'
-    'int main(){int a[]; return 0;}' = "expected '{'"
+    'int main(){int a[]; return 0;}' = 'expected an array bound or initializer'
     'int main(){int a[1]={1,2}; return 0;}' = 'too many array initializers'
     'int main(){int a[2]={1 2}; return 0;}' = "expected '}'"
     'int main(){int a[2]=1; return 0;}' = "expected '{'"
@@ -194,7 +217,7 @@ $invalid = @{
     'int main(){int a[2]; a+=1; return 0;}' = 'cannot use the whole array'
     'int main(){int a[2]; int *p=&a; return 0;}' = 'cannot use the whole array'
     'int main(){int a[2]; int *&r=a; return 0;}' = 'cannot use the whole array'
-    'int main(){int a[2]; int b[]={a+1-a}; return 0;}' = 'narrowing array initializer'
+    'int main(){int a[2]; int b[]={a+1-a}; return 0;}' = 'narrowing list initializer'
     'int main(){int *a[2147483647]; return 0;}' = 'local stack frame too large'
     'int main(){int a[536870910]; int b=0; return 0;}' = 'local stack frame too large'
 }
@@ -213,6 +236,20 @@ foreach ($entry in $invalid.GetEnumerator()) {
 Write-Host "Passed $($invalid.Count + 1) diagnostic tests."
 
 $ErrorActionPreference = 'Stop'
+# 不读取未初始化的变量，直接检查栈槽和数组元素是否写零。
+foreach ($suffix in '', ' = {}') {
+    Set-Content input.cc -Encoding ascii -Value "int main(){ int a$suffix; int *p$suffix; int b[3]$suffix; int *q[2]$suffix; return 0; }"
+    $code = .\koacc.exe input.cc
+    if ($LASTEXITCODE -ne 0) { throw "Failed to compile declarations with '$suffix'" }
+    $zeros = @($code -match '^    push 0$|^    mov (DWORD|QWORD) PTR \[rdx\], 0$')
+    if ($suffix -eq '' -and $zeros.Count -ne 0) {
+        throw 'Unexpected zero initialization without an initializer'
+    }
+    if ($suffix -ne '' -and ($zeros -join ',') -ne '    push 0,    push 0,    mov DWORD PTR [rdx], 0,    mov QWORD PTR [rdx], 0') {
+        throw "Unexpected empty list initialization: $zeros"
+    }
+}
+
 $declarations = @('#include <stdio.h> // puts')
 $checks = @('int main() {')
 $assembly = for ($i = 0; $i -lt $bodies.Count; ++$i) {

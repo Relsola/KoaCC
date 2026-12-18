@@ -102,8 +102,7 @@ internal Expr *expression(int min_precedence = PREC_ASSIGN)
     }
 }
 
-// 省略长度时，读完列表才能确定数组占用的栈空间。
-internal Expr *array_initializer(Variable *var)
+internal void array_bound(Variable *var)
 {
     if (var->reference) {
         error("array of references is not allowed");
@@ -117,19 +116,19 @@ internal Expr *array_initializer(Variable *var)
         next();
     }
     expect(TOKEN_RBRACKET);
-    if (token.kind == TOKEN_SEMICOLON && var->count > 0) {
-        return nullptr;
-    }
-    if (token.kind == TOKEN_ASSIGN) {
-        next();
-    }
+}
+
+// 标量和引用最多接受一项。数组省略长度时，从列表推断元素个数。
+internal Expr *initializer_list(Variable *var, bool array)
+{
     expect(TOKEN_LBRACE);
+    const int limit = array ? var->count : 1;
     Expr *head = nullptr;
     Expr **tail = &head;
     int count = 0;
     while (token.kind != TOKEN_RBRACE) {
-        if (var->count != 0 && count == var->count) {
-            error("too many array initializers");
+        if (limit != 0 && count == limit) {
+            error(array ? "too many array initializers" : "too many initializers");
         }
         *tail = expression();
         tail = &(*tail)->next;
@@ -139,7 +138,7 @@ internal Expr *array_initializer(Variable *var)
         }
         next();
     }
-    if (var->count == 0) {
+    if (array && var->count == 0) {
         if (count == 0) {
             error("cannot infer array bound from an empty list");
         }
@@ -167,15 +166,30 @@ internal void declaration()
     }
     *var = { VARIABLE_INITIALIZING, type, reference, 0 };
     next();
-    Expr *init;
-    if (token.kind == TOKEN_LBRACKET) {
-        init = array_initializer(var);
-    } else {
+    const bool array = token.kind == TOKEN_LBRACKET;
+    if (array) {
+        array_bound(var);
+    }
+
+    InitKind kind = INIT_NONE;
+    Expr *init = nullptr;
+    if (token.kind != TOKEN_SEMICOLON) {
         expect(TOKEN_ASSIGN);
-        init = expression();
+        if (array || token.kind == TOKEN_LBRACE) {
+            kind = INIT_LIST;
+            init = initializer_list(var, array);
+        } else {
+            kind = INIT_EXPRESSION;
+            init = expression();
+        }
+    } else if (array && var->count == 0) {
+        error("expected an array bound or initializer");
+    }
+    if (reference && init == nullptr) {
+        error("reference requires an initializer");
     }
     expect(TOKEN_SEMICOLON);
-    emit_local(var, init);
+    emit_local(var, kind, init);
     release(init);
 }
 

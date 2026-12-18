@@ -228,7 +228,31 @@ void emit_begin()
     puts("    push rbp\n    mov rbp, rsp");
 }
 
-void emit_local(Variable *var, const Expr *init)
+// 大块栈空间逐页探测，不写入未初始化的局部变量。
+internal void reserve_stack(int bytes)
+{
+    constexpr int PAGE_SIZE = 4096;
+    if (bytes >= PAGE_SIZE) {
+        printf("    mov ecx, %d\n", bytes / PAGE_SIZE);
+        printf("1:\n    sub rsp, %d\n", PAGE_SIZE);
+        puts("    test BYTE PTR [rsp], 0\n    dec ecx\n    jnz 1b");
+    }
+    if (bytes % PAGE_SIZE != 0) {
+        printf("    sub rsp, %d\n", bytes % PAGE_SIZE);
+        puts("    test BYTE PTR [rsp], 0");
+    }
+}
+
+internal void emit_initializer(int type, InitKind kind, const Expr *init)
+{
+    const int src = emit_value(init);
+    if (kind == INIT_LIST && type == TYPE_INT && src == TYPE_DIFF) {
+        error("narrowing list initializer", init->op.start);
+    }
+    check_conversion(type, src, init);
+}
+
+void emit_local(Variable *var, InitKind kind, const Expr *init)
 {
     const int width = type_size(var->type);
     const i64 bytes = var->count == 0 ? STACK_SLOT_SIZE : (i64)var->count * width;
@@ -236,23 +260,35 @@ void emit_local(Variable *var, const Expr *init)
     if (slots * STACK_SLOT_SIZE > INT32_MAX - stack_size) {
         error("local stack frame too large");
     }
-    stack_size += (int)slots * STACK_SLOT_SIZE;
+    const int size = (int)slots * STACK_SLOT_SIZE;
+    stack_size += size;
     var->offset = stack_size;
 
+    if (kind == INIT_NONE || var->count != 0) {
+        reserve_stack(size);
+    }
+    if (kind == INIT_NONE) {
+        return;
+    }
     if (var->count != 0) {
-        // 逐槽压零，既补齐未列出的元素，也避免大数组跨过栈保护页。
-        printf("    mov ecx, %d\n", (int)slots);
-        puts("1:\n    push 0\n    dec ecx\n    jnz 1b");
         int offset = var->offset;
+        int remaining = var->count;
         for (const Expr *item = init; item != nullptr; item = item->next) {
-            const int src = emit_value(item);
-            if (var->type == TYPE_INT && src == TYPE_DIFF) {
-                error("narrowing array initializer", item->op.start);
-            }
-            check_conversion(var->type, src, item);
+            emit_initializer(var->type, kind, item);
             store_local(var->type, offset);
             offset -= width;
+            --remaining;
         }
+        // 只给列表未覆盖的元素补零。
+        if (remaining > 0) {
+            printf("    lea rdx, [rbp - %d]\n    mov ecx, %d\n", offset, remaining);
+            puts(var->type == TYPE_INT ? "1:\n    mov DWORD PTR [rdx], 0" : "1:\n    mov QWORD PTR [rdx], 0");
+            printf("    add rdx, %d\n    dec ecx\n    jnz 1b\n", width);
+        }
+        return;
+    }
+    if (init == nullptr) {
+        puts("    push 0");
         return;
     }
     if (var->reference) {
@@ -260,7 +296,7 @@ void emit_local(Variable *var, const Expr *init)
             error("incompatible reference type", init->op.start);
         }
     } else {
-        check_conversion(var->type, emit_value(init), init);
+        emit_initializer(var->type, kind, init);
     }
     puts("    push rax");
 }

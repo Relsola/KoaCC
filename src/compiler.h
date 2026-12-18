@@ -60,6 +60,13 @@ struct Expr
     Expr *next; // 同一初始化列表中的下一项
 };
 
+enum InitKind
+{
+    INIT_NONE,
+    INIT_EXPRESSION,
+    INIT_LIST,
+};
+
 // 词法分析
 extern Token token;
 [[noreturn]] void error(const char *message, const char *where = nullptr);
@@ -74,6 +81,6 @@ void program();
 
 // x86-64 代码生成
 void emit_begin();
-void emit_local(Variable *var, const Expr *init);
+void emit_local(Variable *var, InitKind kind, const Expr *init);
 int emit_value(const Expr *expr);
 void emit_return(const Expr *result);
