@@ -47,7 +47,46 @@ $bodies += @(
     'int x=0; int y=3; int z=5; x=y+(z=12)/2; return x+z;'
     'int a=0; int b=1; b=(a=-7)/3; return b-a;'
     'int a=0; a=1; int b=a+2; a=b; return a;'
+
+    # 地址、间接读写和引用别名。
+    'int a=5; int *p=&a; *p=*p+7; return a;'
+    'int a=6; int *p=&a; int **q=&p; **q=**q*7; return *p;'
+    'int a=1; int b=5; int *p=&a; int **q=&p; *q=&b; **q=9; return a*10+b;'
+    'int a=3; int *p=0; int *q=nullptr; p=q=&a; *q=42; return *p;'
+    'int a=4; int *p=&a; int *q=&*p; return *q;'
+    'int a=3; int &r=a; int &s=r; s=r*7; return a+r;'
+    'int a=1; int &r=a; int *p=&r; *p=42; return a;'
+    'int a=2; int b=3; int *p=&a; int &r=*p; p=&b; r=8; return a*10+b;'
+    'int a=2; int b=3; int *p=&a; int *&r=p; r=&b; *r=5; return *p;'
+    'int a=1; int b=2; int *p=&a; *p=*(p=&b)+5; return a*10+b;'
+    'int a=1; int *p=&a; int b=(*p=8)+1; return a*b;'
+    'int a=1; int *p=&a; int **q=&p; int ***r=&q; ***r=42; return a;'
+
+    # 单个对象按长度为 1 的数组做指针运算。允许形成尾后指针，不解引用它。
+    'int a=40; int *p=&a; int &r=*p; int *q=p+1; q[-1]+=1; r+=q-p; return *p;'
+    'int a=42; int *p=1+&a; int n=-1; return *(n+p);'
+    'int a=3; int *p=&a; int *q=p+1; return p-q;'
+    'int a=42; int *p=&a; int *q=p+1; return *(q+(p-q));'
+    'int a=1; int *p=&a; return ((p-(p+1))*5+1)/2;'
+    'int a=42; int *p=&a; p+=1; p-=1; return p[0];'
+    'int a=2; int *p=&a+1; int &r=p[-1]; r+=5; return a;'
+    'int a=42; int *p=&a; int **q=&p; ++q; return **(q-1);'
+    'int a=7; int *p=&a; int b=*p++; return b+*--p;'
+    'int a=7; int *p=&a+1; int *q=p--; return (q-p)*10+*p;'
+    'int a=5; int *p=&a; int b=(*p)++; ++*p; return b*10+a;'
+    'int a=3; int *p=&a; int *&r=p; r+=1; r-=1; *r-=2; return a;'
+    'int a=1; int *p=&a; p[0]=3; p[0]+=4; return a;'
+    'int a=2; int *p=&a; *p++ += 5; return (p-&a)*10+a;'
+    'int a=5; int *p=&a; int b=0; *p=b=9; return a+b;'
+    'int a=3; int *p=&a; int **q=&p; int *&r=q[0]; r[0]=13; return a;'
+    'int a=42; int *p=&a; int *q=p+1; return ((q-p)+2147483647)/2;'
 )
+# 加法和指针差的步长错误可能相互抵消，分别检查两种指针的寻址指令。
+$strides = [ordered]@{
+    'int a=42; int *p=&a; return *(p+1-1);' = 4
+    'int a=0; int *p=&a; int **q=&p; return (q+1)-q;' = 8
+}
+$bodies += $strides.Keys
 $names = 'zyxwvutsrqponmlkjihgfedcba'.ToCharArray()
 $locals = ($names | ForEach-Object { "int $_ = 1;" }) -join ' '
 $bodies += "$locals return $($names -join '+');"
@@ -71,7 +110,7 @@ $invalid = @{
     'int main(){return (1+2;}'             = "expected ')'"
     'int main(){return 1 2;}'              = "expected ';'"
     'int main(){return 1+2);}'             = "expected ';'"
-    'int main(){return 1--2;}'             = 'unsupported operator'
+    'int main(){return 1--2;}'             = "expected ';'"
     'int main(){return 010;}'              = 'only decimal integers'
     'int main(){return 2147483648;}'       = 'integer out of range'
     'int main(){return 99999999999999999999;}' = 'integer out of range'
@@ -89,12 +128,35 @@ $invalid = @{
     'int main(){int a=1; a=b=2; return a;}'    = 'undeclared variable'
     'int main(){int a=1; a=; return a;}'       = 'expected an integer'
     'int main(){int a=1; a=2 return a;}'       = "expected ';'"
-    'int main(){1=2; return 0;}'               = "expected a variable on the left"
-    'int main(){int a=1; a+2=3; return a;}'    = "expected a variable on the left"
-    'int main(){int a=1; (a*2)=3; return a;}'  = "expected a variable on the left"
-    'int main(){int a=1; -a=3; return a;}'     = "expected a variable on the left"
-    'int main(){int a=1; +a=3; return a;}'     = "expected a variable on the left"
-    'int main(){int a=1; (a=2)=3; return a;}'  = "expected a variable on the left"
+    'int main(){1=2; return 0;}'               = "expected a modifiable lvalue"
+    'int main(){int a=1; a+2=3; return a;}'    = "expected a modifiable lvalue"
+    'int main(){int a=1; (a*2)=3; return a;}'  = "expected a modifiable lvalue"
+    'int main(){int a=1; -a=3; return a;}'     = "expected a modifiable lvalue"
+    'int main(){int a=1; +a=3; return a;}'     = "expected a modifiable lvalue"
+    'int main(){int a=1; (a=2)=3; return a;}'  = "expected a modifiable lvalue"
+    'int main(){int *p=3; return 0;}'         = 'incompatible types'
+    'int main(){int a=0; int *p=a; return 0;}' = 'incompatible types'
+    'int main(){int a=1; int b=&a; return b;}' = 'incompatible types'
+    'int main(){int a=1; return &a;}'          = 'incompatible types'
+    'int main(){int a=1; int **p=&a; return 0;}' = 'incompatible types'
+    'int main(){int *p=nullptr; p=&p; return 0;}' = 'incompatible types'
+    'int main(){int a=0; int &r=1; return r;}' = 'reference requires an lvalue'
+    'int main(){int a=0; int &r=a+1; return r;}' = 'reference requires an lvalue'
+    'int main(){int a=0; int *&r=a; return 0;}' = 'incompatible reference type'
+    'int main(){int &r; return 0;}'             = "expected '='"
+    'int main(){int a=1; return *a;}'           = 'dereference requires a pointer'
+    'int main(){int *p=&1; return 0;}'          = 'expected an lvalue'
+    'int main(){int a=0; int *p=&a; return p+p;}' = 'invalid pointer arithmetic'
+    'int main(){int a=0; int *p=&a; return 1-p;}' = 'invalid pointer arithmetic'
+    'int main(){int a=0; int *p=&a; return p*2;}' = 'invalid pointer arithmetic'
+    'int main(){int a=0; int *p=&a; return p-&p;}' = 'invalid pointer arithmetic'
+    'int main(){int a=0; int *p=&a; p-=p; return 0;}' = 'compound assignment requires an integer'
+    'int main(){int a=0; return a[0];}'        = 'subscript requires a pointer'
+    'int main(){return nullptr+1;}'             = 'invalid nullptr arithmetic'
+    'int main(){int a=1; int *p=&a; *p=p; return 0;}' = 'incompatible types'
+    'int main(){int a=1; int *p=&a; (p+1)++; return 0;}' = 'expected an lvalue'
+    'int main(){int a=1; int *p=&a; return *p/(&a);}' = 'invalid pointer arithmetic'
+    'int main(){int a=1; int *p=&a; int &r=p; return r;}' = 'incompatible reference type'
 }
 
 $output = .\koacc.exe missing.cc 2>&1
@@ -111,13 +173,17 @@ foreach ($entry in $invalid.GetEnumerator()) {
 Write-Host "Passed $($invalid.Count + 1) diagnostic tests."
 
 $ErrorActionPreference = 'Stop'
-$declarations = @('#include <stdio.h>')
+$declarations = @('#include <stdio.h> // puts')
 $checks = @('int main() {')
 $assembly = for ($i = 0; $i -lt $bodies.Count; ++$i) {
     $body = $bodies[$i]
     Set-Content input.cc -Value "int main() { $body }" -Encoding utf8
     $code = .\koacc.exe input.cc
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile '$body'" }
+    $stride = $strides[$body]
+    if ($stride -and $code -notcontains "    lea rax, [rax + rcx * $stride]") {
+        throw "Expected stride $stride for '$body'"
+    }
 
     # 替换导出名，所有用例只需汇编和链接一次。
     $code -replace '\bmain\b', "calc$i"
