@@ -60,10 +60,10 @@ internal Expr *expression(int min_precedence = PREC_ASSIGN)
     } else if (first.kind == TOKEN_IDENTIFIER) {
         Variable *variable = &variables[variable_index()];
         if (variable->offset == 0) {
-            error("undeclared variable");
+            error_at(first.start, "undeclared variable '%c'", *first.start);
         }
         if (variable->offset == VARIABLE_INITIALIZING) {
-            error("variable used in its own initializer");
+            error_at(first.start, "variable used in its own initializer: '%c'", *first.start);
         }
         expr = node(first, nullptr, nullptr);
         expr->variable = variable;
@@ -104,9 +104,6 @@ internal Expr *expression(int min_precedence = PREC_ASSIGN)
 
 internal void array_bound(Variable *var)
 {
-    if (var->reference) {
-        error("array of references is not allowed");
-    }
     next();
     if (token.kind != TOKEN_RBRACKET) {
         if (token.kind != TOKEN_INTEGER || token.value == 0) {
@@ -118,7 +115,7 @@ internal void array_bound(Variable *var)
     expect(TOKEN_RBRACKET);
 }
 
-// 标量和引用最多接受一项。数组省略长度时，从列表推断元素个数。
+// 标量最多接受一项。数组省略长度时，从列表推断元素个数。
 internal Expr *initializer_list(Variable *var, bool array)
 {
     expect(TOKEN_LBRACE);
@@ -156,15 +153,14 @@ internal void declaration()
         ++type;
         next();
     }
-    const bool reference = token.kind == TOKEN_AMP;
-    if (reference) {
-        next();
+    if (token.kind == TOKEN_AMP) {
+        error("references are not supported. Use a pointer instead");
     }
     Variable *var = &variables[variable_index()];
     if (var->offset != 0) {
-        error("redefinition of variable");
+        error_at(token.start, "redefinition of variable '%c'", *token.start);
     }
-    *var = { VARIABLE_INITIALIZING, type, reference, 0 };
+    *var = { VARIABLE_INITIALIZING, type, 0, token.start };
     next();
     const bool array = token.kind == TOKEN_LBRACKET;
     if (array) {
@@ -173,8 +169,11 @@ internal void declaration()
 
     InitKind kind = INIT_NONE;
     Expr *init = nullptr;
-    if (token.kind != TOKEN_SEMICOLON) {
-        expect(TOKEN_ASSIGN);
+    if (token.kind == TOKEN_LBRACE || token.kind == TOKEN_LPAREN) {
+        error("expected '=' before initializer");
+    }
+    if (token.kind == TOKEN_ASSIGN) {
+        next();
         if (array || token.kind == TOKEN_LBRACE) {
             kind = INIT_LIST;
             init = initializer_list(var, array);
@@ -184,9 +183,6 @@ internal void declaration()
         }
     } else if (array && var->count == 0) {
         error("expected an array bound or initializer");
-    }
-    if (reference && init == nullptr) {
-        error("reference requires an initializer");
     }
     expect(TOKEN_SEMICOLON);
     emit_local(var, kind, init);

@@ -13,7 +13,7 @@ int main(int argc, char **argv)
 
     FILE *file;
     if (fopen_s(&file, argv[1], "rb") != 0) {
-        fprintf(stderr, "error: cannot open '%s'\n", argv[1]);
+        fprintf(stderr, "koacc: error: cannot open '%s'\n", argv[1]);
         return 1;
     }
     const long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1L;
@@ -23,12 +23,12 @@ int main(int argc, char **argv)
     const bool ok = data != nullptr && fread(data, 1, size, file) == size;
     fclose(file);
     if (!ok || memchr(data, '\0', size) != nullptr) {
-        fprintf(stderr, "error: cannot read '%s'\n", argv[1]);
+        fprintf(stderr, "koacc: error: cannot read '%s'\n", argv[1]);
         free(data);
         return 1;
     }
     data[size] = '\0';
-    init_lexer(data);
+    init_lexer(argv[1], data);
     program();
     free(data);
 }

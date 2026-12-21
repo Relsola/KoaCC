@@ -24,7 +24,7 @@ internal void check_conversion(int dest, int src, const Expr *expr)
     if (dest > 0 && (src == TYPE_NULLPTR || (expr->op.kind == TOKEN_INTEGER && expr->op.value == 0))) {
         return;
     }
-    error("incompatible types", expr->op.start);
+    type_error(expr->op.start, dest, src);
 }
 
 // 二元运算的左操作数在 rax，右操作数在 rcx。int 偏移必须先符号扩展。
@@ -93,7 +93,7 @@ internal int emit_pair(const Expr *expr, Token op)
     return emit_binary(op, left, right);
 }
 
-// 可写对象的地址放入 rax，返回对象的类型。引用槽里保存的是被引用对象的地址。
+// 可写对象的地址放入 rax，返回对象的类型。
 internal int emit_address(const Expr *expr, const char *message = "expected an lvalue")
 {
     const Variable *var = expr->variable;
@@ -101,7 +101,7 @@ internal int emit_address(const Expr *expr, const char *message = "expected an l
         if (var->count != 0) {
             error("cannot use the whole array as a scalar lvalue", expr->op.start);
         }
-        printf(var->reference ? "    mov rax, QWORD PTR [rbp - %d]\n" : "    lea rax, [rbp - %d]\n", var->offset);
+        printf("    lea rax, [rbp - %d]\n", var->offset);
         return var->type;
     }
     if (expr->op.kind == TOKEN_STAR && expr->left == nullptr) {
@@ -137,7 +137,7 @@ internal int emit_assignment(const Expr *expr)
 {
     const int src = emit_value(expr->right);
     const Variable *var = expr->left->variable;
-    if (expr->op.kind == TOKEN_ASSIGN && var != nullptr && !var->reference && var->count == 0) {
+    if (expr->op.kind == TOKEN_ASSIGN && var != nullptr && var->count == 0) {
         check_conversion(var->type, src, expr->right);
         store_local(var->type, var->offset);
         return var->type;
@@ -167,16 +167,16 @@ int emit_value(const Expr *expr)
 {
     const Token op = expr->op;
     const Variable *var = expr->variable;
-    if (var != nullptr && var->count != 0) {
-        // 数组用作值时转换为指向首元素的指针。
-        printf("    lea rax, [rbp - %d]\n", var->offset);
-        return var->type + 1;
-    }
-    if (var != nullptr && !var->reference) {
+    if (var != nullptr) {
+        if (var->count != 0) {
+            // 数组用作值时转换为指向首元素的指针。
+            printf("    lea rax, [rbp - %d]\n", var->offset);
+            return var->type + 1;
+        }
         printf(var->type == TYPE_INT ? "    mov eax, DWORD PTR [rbp - %d]\n" : "    mov rax, QWORD PTR [rbp - %d]\n", var->offset);
         return var->type;
     }
-    if (var != nullptr || op.kind == TOKEN_LBRACKET || (op.kind == TOKEN_STAR && expr->left == nullptr)) {
+    if (op.kind == TOKEN_LBRACKET || (op.kind == TOKEN_STAR && expr->left == nullptr)) {
         const int type = emit_address(expr);
         load_indirect(type);
         return type;
@@ -258,7 +258,7 @@ void emit_local(Variable *var, InitKind kind, const Expr *init)
     const i64 bytes = var->count == 0 ? STACK_SLOT_SIZE : (i64)var->count * width;
     const i64 slots = (bytes + STACK_SLOT_SIZE - 1) / STACK_SLOT_SIZE;
     if (slots * STACK_SLOT_SIZE > INT32_MAX - stack_size) {
-        error("local stack frame too large");
+        error("local stack frame too large", var->name);
     }
     const int size = (int)slots * STACK_SLOT_SIZE;
     stack_size += size;
@@ -291,13 +291,7 @@ void emit_local(Variable *var, InitKind kind, const Expr *init)
         puts("    push 0");
         return;
     }
-    if (var->reference) {
-        if (emit_address(init, "reference requires an lvalue") != var->type) {
-            error("incompatible reference type", init->op.start);
-        }
-    } else {
-        emit_initializer(var->type, kind, init);
-    }
+    emit_initializer(var->type, kind, init);
     puts("    push rax");
 }
 

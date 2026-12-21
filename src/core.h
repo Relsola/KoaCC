@@ -1,6 +1,6 @@
 #pragma once
 
-#include <stdint.h> // int8_t 至 int64_t、uint8_t 至 uint64_t、INT32_MAX
+#include <stdint.h>
 
 #define internal        static
 #define local_persist   static

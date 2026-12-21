@@ -46,8 +46,8 @@ struct Variable
 {
     int offset;
     int type;
-    bool reference;
     int count; // 数组元素个数，非数组为 0
+    const char *name;
 };
 
 // 只保留当前表达式或初始化列表。
@@ -67,10 +67,15 @@ enum InitKind
     INIT_LIST,
 };
 
+// 错误诊断
+void init_diagnostics(const char *path, const char *data);
+[[noreturn]] void error_at(const char *where, const char *format, ...);
+[[noreturn]] void type_error(const char *where, int expected, int actual);
+[[noreturn]] void error(const char *message, const char *where = nullptr);
+
 // 词法分析
 extern Token token;
-[[noreturn]] void error(const char *message, const char *where = nullptr);
-void init_lexer(const char *data);
+void init_lexer(const char *path, const char *data);
 bool matches(const char *text);
 void next();
 void expect(TokenKind kind);

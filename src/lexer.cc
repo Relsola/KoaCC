@@ -1,27 +1,20 @@
-#include <ctype.h>  // isspace / isalpha / isalnum / isdigit
-#include <stdio.h>  // fprintf
-#include <stdlib.h> // exit / strtoll
+#include <ctype.h>  // isspace / isalpha / isalnum / isdigit / isprint
+#include <stdlib.h> // strtoll
 #include <string.h> // strlen / memcmp / strncmp / strcspn / strstr / strchr
 
 #include "compiler.h"
 
-global_variable const char *source;
 global_variable const char *cursor;
+global_variable const char *previous_end;
 Token token;
 
-void init_lexer(const char *data)
+void init_lexer(const char *path, const char *data)
 {
-    source = cursor = data;
+    cursor = data;
     if (strncmp(cursor, "\xEF\xBB\xBF", 3) == 0) {
         cursor += 3; // 跳过 UTF-8 BOM。
     }
-}
-
-[[noreturn]] void error(const char *message, const char *where)
-{
-    const char *location = where != nullptr ? where : token.start;
-    fprintf(stderr, "error: %s at byte %td\n", message, location - source);
-    exit(1);
+    init_diagnostics(path, cursor);
 }
 
 bool matches(const char *text)
@@ -33,6 +26,7 @@ bool matches(const char *text)
 // 每次只读一个词，原文直接引用源码中的 [token.start, cursor)。
 void next()
 {
+    previous_end = cursor;
     for (;;) {
         while (isspace((u8)*cursor) != 0) {
             ++cursor;
@@ -87,8 +81,11 @@ void next()
             token.kind = op == '+' ? TOKEN_PLUS_ASSIGN : TOKEN_MINUS_ASSIGN;
             ++cursor;
         } else if (op == '&' && *cursor == '&') {
-            error("unsupported operator");
+            error("unsupported operator '&&'");
         } else if (strchr("+-*/=(){};&[],", (int)op) == nullptr) {
+            if (isprint((u8)op) != 0) {
+                error_at(token.start, "unexpected character '%c'", op);
+            }
             error("unexpected character");
         } else {
             token.kind = (TokenKind)op;
@@ -105,8 +102,14 @@ void expect(TokenKind kind)
         if (kind == TOKEN_KW_RETURN) {
             error("expected 'return'");
         }
-        fprintf(stderr, "error: expected '%c' at byte %td\n", (int)kind, token.start - source);
-        exit(1);
+        // 缺少分号时标出插入位置，跳过的注释和换行不属于上一条语句。
+        if (kind == TOKEN_SEMICOLON) {
+            error("expected ';' after statement", previous_end);
+        }
+        if (token.kind == TOKEN_EOF) {
+            error_at(token.start, "expected '%c' at end of file", (int)kind);
+        }
+        error_at(token.start, "expected '%c', found '%.*s'", (int)kind, (int)(cursor - token.start), token.start);
     }
     next();
 }
